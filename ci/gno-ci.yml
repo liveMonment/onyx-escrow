@@ -1,0 +1,85 @@
+name: OnyxEscrow CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Contracts (v1.8.1 test & lint)
+    runs-on: ubuntu-latest
+    env:
+      GNO_VERSION: v1.8.1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download and verify v1.8.1 release binaries
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          BASE="https://github.com/gnolang/gno/releases/download/${GNO_VERSION}"
+          curl -fsSL -o /tmp/CHECKSUMS.txt "${BASE}/CHECKSUMS.txt"
+          curl -fsSL -o /tmp/gno_linux_amd64 "${BASE}/gno_linux_amd64"
+          curl -fsSL -o /tmp/gnokey_linux_amd64 "${BASE}/gnokey_linux_amd64"
+          (cd /tmp && grep -E ' (gno_linux_amd64|gnokey_linux_amd64)$' CHECKSUMS.txt | sha256sum -c -)
+          chmod +x /tmp/gno_linux_amd64 /tmp/gnokey_linux_amd64
+          mv /tmp/gno_linux_amd64 "$HOME/.local/bin/gno"
+          mv /tmp/gnokey_linux_amd64 "$HOME/.local/bin/gnokey"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Shallow-clone v1.8.1 stdlib root
+        run: |
+          git clone --depth 1 --branch "${GNO_VERSION}" https://github.com/gnolang/gno.git /tmp/gno-root
+
+      - name: Verify deployable gnomod.toml hygiene
+        run: |
+          ! grep -rn "replace" p/onyxescrow/escrowmath/gnomod.toml r/onyxescrow/vault/gnomod.toml
+
+      - name: Run contract tests
+        run: |
+          gno version
+          gnokey version
+          gno test -root-dir /tmp/gno-root -v ./...
+
+      - name: Run contract linter
+        run: |
+          gno lint -root-dir /tmp/gno-root ./...
+
+  inspector-cli:
+    name: Inspector CLI (Node 24 + Vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: cli/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Unit tests (Vitest)
+        run: pnpm test
